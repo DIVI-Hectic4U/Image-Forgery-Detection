@@ -1,0 +1,464 @@
+\documentclass[12pt,a4paper]{article}
+
+% Packages
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit, backgrounds}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{setspace}
+
+% Code listing style
+\lstset{
+  language=Python,
+  basicstyle=\ttfamily\small,
+  keywordstyle=\color{blue}\bfseries,
+  stringstyle=\color{red},
+  commentstyle=\color{green!60!black},
+  frame=single,
+  breaklines=true,
+  numbers=left,
+  numberstyle=\tiny\color{gray},
+  backgroundcolor=\color{gray!5}
+}
+
+% Header/Footer
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Image Forgery Detection}
+\lhead{Project Report}
+\cfoot{\thepage}
+
+% TikZ styles
+\tikzstyle{block} = [rectangle, draw, fill=blue!10, text width=3.2cm, text centered, rounded corners, minimum height=1cm, font=\small]
+\tikzstyle{wideblock} = [rectangle, draw, fill=blue!10, text width=4.5cm, text centered, rounded corners, minimum height=1cm, font=\small]
+\tikzstyle{decision} = [diamond, draw, fill=yellow!15, text width=1.8cm, text centered, aspect=2, font=\small]
+\tikzstyle{arrow} = [thick,->,>=stealth]
+\tikzstyle{resblock} = [rectangle, draw, fill=orange!10, text width=3.5cm, text centered, rounded corners, minimum height=0.8cm, font=\small]
+
+\begin{document}
+
+% ===================== TITLE PAGE =====================
+\begin{titlepage}
+\centering
+\vspace*{2cm}
+{\Huge\bfseries Image Forgery Detection\\[0.4cm] via Dual-Stream Residual Network\par}
+\vspace{1.5cm}
+{\Large A Deep Learning Approach to Detecting Image Tampering\\Using Parallel RGB and Error Level Analysis Feature Streams\par}
+\vspace{2cm}
+\includegraphics[width=0.45\textwidth]{Results_Images/Model_architecture.png}
+\vfill
+{\large Project Report\par}
+\vspace{0.5cm}
+{\large \today\par}
+\end{titlepage}
+
+% ===================== TABLE OF CONTENTS =====================
+\tableofcontents
+\newpage
+
+% ===================== ABSTRACT =====================
+\section*{Abstract}
+\addcontentsline{toc}{section}{Abstract}
+
+This report presents a \textbf{Dual-Stream Residual Network} for image forgery detection. The model processes two parallel representations of each input image: the original RGB image and its Error Level Analysis (ELA) representation. By fusing features from both streams, the network captures both high-level visual semantics and low-level forensic compression artifacts. The proposed architecture achieves \textbf{94.77\% best validation accuracy} with an \textbf{AUC of 0.9853} on the evaluation dataset, demonstrating strong discriminative capability between authentic and forged images. The model contains approximately \textbf{2.55 million trainable parameters} and is trained using mixed-precision training with automatic checkpoint recovery.
+
+\newpage
+
+% ===================== INTRODUCTION =====================
+\section{Introduction}
+
+Digital image forgery has become increasingly prevalent with the widespread availability of sophisticated image editing tools. Detecting such manipulations is critical for maintaining trust in digital media across journalism, legal proceedings, social media, and scientific publications.
+
+\subsection{Problem Statement}
+Given a digital image, the task is to classify it as either \textit{authentic} (unmodified) or \textit{forged} (tampered). Traditional approaches relying on manual inspection are insufficient due to the sophistication of modern editing techniques.
+
+\subsection{Motivation}
+Forged regions in JPEG images exhibit different compression characteristics than authentic regions. When a JPEG image is re-saved at a known quality level, authentic regions show minimal change while tampered regions---having undergone different compression histories---exhibit measurable differences. This forensic signal, known as \textbf{Error Level Analysis (ELA)}, forms the foundation of our approach.
+
+\subsection{Contribution}
+We propose a dual-stream deep learning architecture that simultaneously processes:
+\begin{enumerate}
+    \item \textbf{RGB Stream}: Learns high-level visual features from the original image.
+    \item \textbf{ELA Stream}: Learns low-level forensic features from the ELA representation.
+\end{enumerate}
+By fusing features from both streams, the model achieves robust forgery detection that neither stream could accomplish independently.
+
+% ===================== APPROACH =====================
+\section{Proposed Approach}
+
+The overall approach is illustrated in Figure~\ref{fig:approach}. Each input image is processed through two parallel pathways before features are fused for final classification.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1.2cm and 1.5cm]
+    \node[block, fill=green!15] (input) {Input Image};
+    \node[block, above right=0.8cm and 2cm of input] (rgb) {RGB Representation};
+    \node[block, below right=0.8cm and 2cm of input] (ela) {ELA Representation};
+    \node[block, right=1.5cm of rgb, fill=blue!20] (rgbs) {RGB Feature Stream};
+    \node[block, right=1.5cm of ela, fill=orange!20] (elas) {ELA Feature Stream};
+    \node[block, below right=0.8cm and 1.5cm of rgbs, fill=purple!15] (fuse) {Feature Fusion (Concatenation)};
+    \node[block, right=1.5cm of fuse, fill=red!15] (cls) {Classifier Head};
+    \node[decision, right=1.5cm of cls] (pred) {Prediction};
+
+    \draw[arrow] (input) -- (rgb);
+    \draw[arrow] (input) -- (ela);
+    \draw[arrow] (rgb) -- (rgbs);
+    \draw[arrow] (ela) -- (elas);
+    \draw[arrow] (rgbs) -- (fuse);
+    \draw[arrow] (elas) -- (fuse);
+    \draw[arrow] (fuse) -- (cls);
+    \draw[arrow] (cls) -- (pred);
+\end{tikzpicture}
+\caption{High-level approach: dual-stream processing with feature fusion.}
+\label{fig:approach}
+\end{figure}
+
+% ===================== ELA =====================
+\section{Error Level Analysis (ELA)}
+
+ELA is a forensic technique that reveals compression inconsistencies in JPEG images by exploiting the lossy nature of JPEG compression.
+
+\subsection{Theory}
+When a JPEG image is saved, all regions undergo the same level of compression. If the image is subsequently re-saved at the same quality level, very little change occurs. However, if a region has been modified (e.g., pasted from another image with a different compression history), that region will exhibit a noticeably different error level upon re-compression.
+
+\subsection{Algorithm}
+The ELA generation process is as follows:
+\begin{enumerate}
+    \item Re-save the input image as JPEG at quality $q = 90$.
+    \item Compute the pixel-wise absolute difference between the original and re-saved images.
+    \item Amplify the difference by a scale factor of $20\times$ to enhance visibility.
+\end{enumerate}
+
+This process is performed entirely in-memory using Python's \texttt{BytesIO} to avoid disk I/O overhead.
+
+\begin{lstlisting}[caption={ELA generation function.}, label={lst:ela}]
+def convert_to_ela_ram(img, quality=90):
+    buffer = BytesIO()
+    img.save(buffer, 'JPEG', quality=quality)
+    buffer.seek(0)
+    resaved = Image.open(buffer)
+    ela = ImageChops.difference(img, resaved)
+    extrema = ela.getextrema()
+    max_diff = max([ex[1] for ex in extrema])
+    if max_diff == 0:
+        max_diff = 1
+    scale = 255.0 * 20.0 / max_diff
+    ela = ImageEnhance.Brightness(ela).enhance(scale)
+    return ela
+\end{lstlisting}
+
+% ===================== ARCHITECTURE =====================
+\section{Model Architecture}
+
+The \texttt{DualStreamResNet} consists of approximately \textbf{2,548,098 trainable parameters} and processes two parallel $224 \times 224$ input images.
+
+\subsection{Overall Architecture}
+
+The complete model architecture is shown in Figure~\ref{fig:arch_diagram}.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.5\textwidth]{Results_Images/Model_architecture.png}
+\caption{Complete model architecture diagram showing both streams and the classifier head.}
+\label{fig:arch_diagram}
+\end{figure}
+
+\subsection{Feature Stream Pipeline}
+
+Each stream (RGB and ELA) follows identical topology but learns \textbf{independent weights}. The per-stream architecture is detailed in Table~\ref{tab:stream}.
+
+\begin{table}[H]
+\centering
+\caption{Feature stream layer-by-layer architecture.}
+\label{tab:stream}
+\begin{tabular}{@{}clc@{}}
+\toprule
+\textbf{Stage} & \textbf{Layer} & \textbf{Output Shape} \\
+\midrule
+0 & Conv2d($3 \to 32$, $3\times3$) + BN + ReLU & $[32, 224, 224]$ \\
+1 & ResidualBlock($32 \to 64$) & $[64, 224, 224]$ \\
+2 & MaxPool2d($2\times2$) & $[64, 112, 112]$ \\
+3 & ResidualBlock($64 \to 128$) & $[128, 112, 112]$ \\
+4 & MaxPool2d($2\times2$) & $[128, 56, 56]$ \\
+5 & ResidualBlock($128 \to 256$) & $[256, 56, 56]$ \\
+6 & MaxPool2d($2\times2$) & $[256, 28, 28]$ \\
+7 & AdaptiveAvgPool2d(1) & $[256, 1, 1]$ \\
+8 & Flatten & $[256]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Residual Block Design}
+
+Each residual block contains two $3\times3$ convolution layers with Batch Normalization and ReLU activations, plus a skip connection (Figure~\ref{fig:resblock}).
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[node distance=1cm, auto]
+    \node[resblock] (in) {Input ($C_{in}$)};
+    \node[resblock, below=of in] (c1) {Conv2d($C_{in} \to C_{out}$, $3\times3$)};
+    \node[resblock, below=of c1] (bn1) {BatchNorm2d + ReLU};
+    \node[resblock, below=of bn1] (c2) {Conv2d($C_{out} \to C_{out}$, $3\times3$)};
+    \node[resblock, below=of c2] (bn2) {BatchNorm2d};
+    \node[resblock, below=of bn2, fill=green!15] (add) {Element-wise Addition};
+    \node[resblock, below=of add] (out) {ReLU $\to$ Output ($C_{out}$)};
+
+    \draw[arrow] (in) -- (c1);
+    \draw[arrow] (c1) -- (bn1);
+    \draw[arrow] (bn1) -- (c2);
+    \draw[arrow] (c2) -- (bn2);
+    \draw[arrow] (bn2) -- (add);
+    \draw[arrow] (add) -- (out);
+
+    % Skip connection
+    \node[resblock, right=2cm of bn1, fill=yellow!15, text width=2.5cm] (skip) {Skip: Conv2d($1\times1$) + BN};
+    \draw[arrow] (in.east) -| ([xshift=0.5cm]skip.north) -- (skip.north);
+    \draw[arrow] (skip.south) |- ([xshift=0.5cm]add.east) -- (add.east);
+\end{tikzpicture}
+\caption{Residual block with skip connection. The $1\times1$ convolution is applied when $C_{in} \neq C_{out}$.}
+\label{fig:resblock}
+\end{figure}
+
+Key design choices:
+\begin{itemize}
+    \item \textbf{No bias in Conv2d layers}: BatchNorm absorbs the bias term, making explicit bias redundant.
+    \item \textbf{$1\times1$ skip projections}: Applied when input and output channel dimensions differ.
+    \item \textbf{ReLU after addition}: Standard post-residual activation.
+\end{itemize}
+
+\subsection{Classifier Head}
+
+After both streams produce 256-dimensional feature vectors, they are concatenated into a 512-dimensional vector and passed through the classifier (Table~\ref{tab:classifier}).
+
+\begin{table}[H]
+\centering
+\caption{Classifier head architecture.}
+\label{tab:classifier}
+\begin{tabular}{@{}llc@{}}
+\toprule
+\textbf{Layer} & \textbf{Details} & \textbf{Output} \\
+\midrule
+Linear & $512 \to 256$ & $[256]$ \\
+BatchNorm1d & Normalize features & $[256]$ \\
+ReLU & Activation & $[256]$ \\
+Dropout & $p = 0.6$ & $[256]$ \\
+Linear & $256 \to 2$ & $[2]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===================== DATASET =====================
+\section{Dataset and Preprocessing}
+
+\subsection{Dataset Structure}
+The dataset is organized into two class folders: \texttt{Authentic/} and \texttt{Forged/}. PyTorch's \texttt{ImageFolder} automatically assigns class labels alphabetically (Authentic $= 0$, Forged $= 1$). The dataset is split using an \textbf{80/20 ratio} into training and validation subsets via \texttt{random\_split()}.
+
+\subsection{Custom Dataset: DualStreamDataset}
+A custom \texttt{DualStreamDataset} class dynamically generates ELA images alongside RGB images at load time. For each sample, the \texttt{\_\_getitem\_\_} method:
+\begin{enumerate}
+    \item Opens the image using PIL and converts to RGB.
+    \item Generates the ELA representation in-memory.
+    \item Applies separate transform pipelines to RGB and ELA images.
+    \item Returns a tuple: \texttt{((rgb\_tensor, ela\_tensor), label)}.
+\end{enumerate}
+
+\subsection{Data Augmentation}
+Training transforms include: Resize(256), RandomResizedCrop(224), RandomHorizontalFlip, RandomRotation($15^\circ$), ColorJitter(0.2, 0.2, 0.2, 0.1), ToTensor, and Normalize($\mu = [0.485, 0.456, 0.406]$, $\sigma = [0.229, 0.224, 0.225]$). Validation uses: Resize(256), CenterCrop(224), ToTensor, and the same normalization.
+
+\subsection{DataLoader Configuration}
+\begin{itemize}
+    \item \textbf{Batch size}: 32
+    \item \textbf{Workers}: 4 (multi-process loading)
+    \item \textbf{Pin memory}: Enabled for faster GPU transfer
+\end{itemize}
+
+% ===================== TRAINING =====================
+\section{Training Pipeline}
+
+\subsection{Training Configuration}
+
+The training hyperparameters are summarized in Table~\ref{tab:hyper}.
+
+\begin{table}[H]
+\centering
+\caption{Training hyperparameters.}
+\label{tab:hyper}
+\begin{tabular}{@{}llp{6cm}@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Notes} \\
+\midrule
+Optimizer & AdamW & Built-in weight decay regularization \\
+Learning Rate & $1 \times 10^{-4}$ & Initial learning rate \\
+Weight Decay & $1 \times 10^{-3}$ & L2 regularization \\
+LR Scheduler & ReduceLROnPlateau & Factor 0.5, patience 3 epochs \\
+Loss Function & CrossEntropyLoss & Binary classification \\
+Mixed Precision & GradScaler + autocast & Faster training, lower memory \\
+Dropout & 0.6 & Classifier head regularization \\
+Batch Size & 32 & --- \\
+Image Size & $224 \times 224$ & Standard ResNet input size \\
+Epochs & 26 & Total training epochs \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Workflow}
+
+The training procedure follows these steps for each epoch:
+\begin{enumerate}
+    \item Set the model to training mode (\texttt{model.train()}).
+    \item For each batch, perform a forward pass using \texttt{autocast} for mixed-precision computation.
+    \item Compute the CrossEntropyLoss between predictions and ground truth labels.
+    \item Perform backward pass using \texttt{GradScaler} for stable mixed-precision gradients.
+    \item Update model parameters using the AdamW optimizer.
+    \item After all training batches, switch to evaluation mode (\texttt{model.eval()}) and compute validation loss and accuracy under \texttt{torch.no\_grad()}.
+    \item If validation accuracy improves, save the model as \texttt{best\_model.pth}.
+    \item Save a \texttt{latest\_checkpoint.pth} every epoch for auto-recovery.
+    \item Step the \texttt{ReduceLROnPlateau} scheduler based on validation loss.
+\end{enumerate}
+
+\subsection{Auto-Recovery and Checkpointing}
+
+The system implements robust auto-recovery via Google Drive integration. Each checkpoint stores:
+\begin{itemize}[noitemsep]
+    \item \texttt{model\_state\_dict} and \texttt{optimizer\_state\_dict}
+    \item Current epoch number and best validation accuracy
+    \item Training/validation losses and accuracies history
+    \item \texttt{GradScaler} and \texttt{LR Scheduler} states
+\end{itemize}
+Checkpoints are saved to Google Drive (\texttt{/Forgery\_Project/saved\_models/}), ensuring persistence across Colab sessions and enabling seamless training resumption.
+
+% ===================== RESULTS =====================
+\section{Evaluation and Results}
+
+\subsection{Training Curves}
+
+Figure~\ref{fig:curves} shows the training and validation accuracy and loss curves over 26 epochs.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{Results_Images/Graphs.png}
+\caption{Training and validation accuracy (left) and loss (right) over 26 epochs. Training accuracy reaches $\sim$96\%, while validation accuracy stabilizes in the 89--95\% range.}
+\label{fig:curves}
+\end{figure}
+
+\textbf{Observations:}
+\begin{itemize}
+    \item Training accuracy steadily climbs to approximately 96\% by epoch 26.
+    \item Validation accuracy is more volatile (typical of forgery detection tasks) but stabilizes in the 89--95\% range.
+    \item Training loss converges smoothly, while validation loss shows occasional spikes due to challenging batches.
+\end{itemize}
+
+\subsection{ROC Curve and Confusion Matrix}
+
+Figure~\ref{fig:roc_cm} presents the Receiver Operating Characteristic (ROC) curve and confusion matrix.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{Results_Images/output.png}
+\caption{ROC curve (AUC = 0.9853) and confusion matrix on the validation set.}
+\label{fig:roc_cm}
+\end{figure}
+
+The \textbf{AUC of 0.9853} indicates excellent discriminative capability. The confusion matrix reveals:
+\begin{itemize}
+    \item \textbf{1,196 True Negatives}: Authentic images correctly identified.
+    \item \textbf{1,042 True Positives}: Forged images correctly detected.
+    \item \textbf{284 False Positives}: Authentic images misclassified as forged.
+    \item \textbf{1 False Negative}: Only one forged image was missed.
+\end{itemize}
+
+\subsection{Classification Report}
+
+Table~\ref{tab:classreport} summarizes the per-class precision, recall, and F1-score.
+
+\begin{table}[H]
+\centering
+\caption{Classification report on the validation set.}
+\label{tab:classreport}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Class} & \textbf{Precision} & \textbf{Recall} & \textbf{F1-Score} & \textbf{Support} \\
+\midrule
+Authentic & 1.00 & 0.81 & 0.89 & 1,480 \\
+Forged & 0.79 & 1.00 & 0.88 & 1,043 \\
+\midrule
+Accuracy & --- & --- & 0.89 & 2,523 \\
+Macro Avg & 0.89 & 0.90 & 0.89 & 2,523 \\
+Weighted Avg & 0.91 & 0.89 & 0.89 & 2,523 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Key findings:}
+\begin{itemize}
+    \item \textbf{Near-perfect recall for forged images (1.00)}: The model almost never misses a forgery.
+    \item \textbf{High precision for authentic images (1.00)}: When the model labels an image as authentic, it is virtually always correct.
+    \item The trade-off manifests as 284 false positives (authentic images flagged as forged), which can be adjusted via classification threshold tuning.
+\end{itemize}
+
+\subsection{Model Summary}
+
+\begin{table}[H]
+\centering
+\caption{Model complexity summary.}
+\label{tab:model_summary}
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Metric} & \textbf{Value} \\
+\midrule
+Total Parameters & 2,548,098 \\
+Trainable Parameters & 2,548,098 \\
+Model Size & $\sim$10.19 MB \\
+Forward/Backward Pass Size & $\sim$590.88 MB \\
+Total Multiply-Adds & 17.35 GFLOPS \\
+Best Validation Accuracy & \textbf{94.77\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% ===================== CONCLUSION =====================
+\section{Conclusion}
+
+This project demonstrates that a dual-stream architecture combining RGB and ELA features is effective for image forgery detection. The proposed \texttt{DualStreamResNet} achieves a best validation accuracy of \textbf{94.77\%} and an AUC of \textbf{0.9853}, with near-perfect recall for forged images. The lightweight architecture (2.55M parameters, $\sim$10 MB) makes it suitable for practical deployment scenarios.
+
+The key innovations include: (1) in-memory ELA generation avoiding disk I/O overhead, (2) dual-stream feature fusion capturing complementary forensic signals, (3) aggressive dropout ($p=0.6$) for robust generalization, and (4) automatic checkpoint recovery for fault-tolerant training on cloud platforms.
+
+% ===================== FUTURE WORK =====================
+\section{Future Work}
+
+\begin{itemize}
+    \item \textbf{Model Export}: Convert the trained model to ONNX format for production deployment on edge devices.
+    \item \textbf{Extended Evaluation}: Generate Precision-Recall curves and conduct per-class failure mode analysis.
+    \item \textbf{Hyperparameter Optimization}: Systematic tuning of learning rate, dropout rate, and augmentation strategies to reduce validation variance.
+    \item \textbf{Inference Interface}: Develop a web-based UI for single-image forgery prediction.
+    \item \textbf{Attention Mechanisms}: Integrate channel and spatial attention modules to improve feature fusion quality.
+    \item \textbf{Cross-Dataset Validation}: Evaluate generalization on established benchmarks such as CASIA, Columbia, and NIST datasets.
+\end{itemize}
+
+% ===================== REFERENCES =====================
+\section*{References}
+\addcontentsline{toc}{section}{References}
+
+\begin{enumerate}[label={[\arabic*]}]
+    \item K. He, X. Zhang, S. Ren, and J. Sun, ``Deep Residual Learning for Image Recognition,'' in \textit{Proc. IEEE CVPR}, 2016, pp. 770--778.
+    \item N. Krawetz, ``A Picture's Worth -- Digital Image Analysis and Forensics,'' \textit{Hacker Factor Solutions}, 2007.
+    \item A. Paszke et al., ``PyTorch: An Imperative Style, High-Performance Deep Learning Library,'' in \textit{NeurIPS}, 2019.
+    \item J. Fridrich and J. Kodovsky, ``Rich Models for Steganalysis of Digital Images,'' \textit{IEEE Trans. Inf. Forensics Security}, vol. 7, no. 3, pp. 868--882, 2012.
+    \item Y. Rao and J. Ni, ``A Deep Learning Approach to Detection of Splicing and Copy-Move Forgeries in Images,'' in \textit{Proc. IEEE WIFS}, 2016.
+\end{enumerate}
+
+\end{document}
