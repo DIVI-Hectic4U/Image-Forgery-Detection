@@ -1,6 +1,13 @@
 # 🔍 Image Forgery Detection via Dual-Stream Residual Network
 
 <p align="center">
+  <img src="https://img.shields.io/badge/PyTorch-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch" />
+  <img src="https://img.shields.io/badge/Google_Colab-F9AB00?style=for-the-badge&logo=googlecolab&color=525252" alt="Google Colab" />
+  <img src="https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white" alt="Python" />
+  <img src="https://img.shields.io/badge/License-MIT-blue.svg?style=for-the-badge" alt="License" />
+</p>
+
+<p align="center">
   <img src="Results_Images/Model_architecture.png" alt="Model Architecture" width="400"/>
 </p>
 
@@ -13,30 +20,20 @@
 ## 📑 Table of Contents
 
 - [Overview](#overview)
+- [Key Features](#key-features)
+- [Quick Start / Usage](#quick-start--usage)
 - [Approach](#approach)
 - [Model Architecture](#model-architecture)
-  - [High-Level Architecture](#high-level-architecture)
-  - [Residual Block Design](#residual-block-design)
-  - [Feature Stream Pipeline](#feature-stream-pipeline)
-  - [Classifier Head](#classifier-head)
 - [ELA (Error Level Analysis)](#ela-error-level-analysis)
 - [Dataset & Preprocessing Pipeline](#dataset--preprocessing-pipeline)
 - [Training Pipeline](#training-pipeline)
-  - [Training Workflow](#training-workflow)
-  - [Auto-Recovery & Checkpointing](#auto-recovery--checkpointing)
-  - [Hyperparameters](#hyperparameters)
 - [Evaluation & Results](#evaluation--results)
-  - [Training Curves](#training-curves)
-  - [ROC Curve & Confusion Matrix](#roc-curve--confusion-matrix)
-  - [Classification Report](#classification-report)
 - [Project Structure](#project-structure)
-- [Dependencies](#dependencies)
-- [Usage](#usage)
 - [Future Work](#future-work)
 
 ---
 
-## Overview
+## 📖 Overview
 
 This project implements a **Dual-Stream Residual Network** for detecting forged (tampered) images. The model simultaneously processes two representations of every input image:
 
@@ -45,9 +42,71 @@ This project implements a **Dual-Stream Residual Network** for detecting forged 
 
 By fusing features from both streams, the model captures both high-level visual semantics and low-level forensic signals, achieving **~89% accuracy** on the validation set with an **AUC of 0.9853**.
 
+## ✨ Key Features
+
+- **Dual-Stream Architecture**: Combines standard RGB visual data with ELA compression artifacts for high-confidence detection.
+- **In-Memory ELA Generation**: Generates Error Level Analysis representations on the fly without heavy disk I/O, saving storage and time.
+- **Auto-Recovery Training**: Built-in checkpointing on Google Drive ensures Colab session timeouts don't wipe out your progress.
+- **Custom Residual Blocks**: Efficient ResNet-style blocks with roughly 2.5 million parameters designed specifically to fit into memory-constrained environments.
+- **Mixed-Precision Training**: Leverages `torch.cuda.amp` to maximize batch sizes and speed up training on standard GPUs like the T4.
+
 ---
 
-## Approach
+## 🚀 Quick Start / Usage
+
+### 1. Environment Setup
+
+The notebook is optimized for **Google Colab with GPU (T4)** acceleration.
+
+```python
+# Mount Google Drive (for dataset & checkpoint persistence)
+from google.colab import drive
+drive.mount('/content/drive')
+```
+
+### 2. Dataset Organization
+
+Organize your dataset as follows:
+```text
+dataset/
+├── Authentic/
+│   ├── img001.jpg
+│   ├── img002.jpg
+│   └── ...
+└── Forged/
+    ├── img001.jpg
+    ├── img002.jpg
+    └── ...
+```
+
+### 3. Training
+
+Open `Dual_Stream_Model.ipynb` in Google Colab and run all cells sequentially. The auto-recovery system will automatically resume from the last checkpoint if training is interrupted.
+
+### 4. Inference
+
+```python
+# Load the best model
+model = DualStreamResNet(num_classes=2)
+checkpoint = torch.load('dual_stream_best_94.77%.pth', map_location=DEVICE)
+model.load_state_dict(checkpoint)
+model.eval()
+
+# Prepare input
+rgb_tensor = val_transforms(image).unsqueeze(0).to(DEVICE)
+ela_image = convert_to_ela_ram(image, quality=90)
+ela_tensor = val_transforms(ela_image).unsqueeze(0).to(DEVICE)
+
+# Predict
+with torch.no_grad():
+    output = model(rgb_tensor, ela_tensor)
+    _, predicted = torch.max(output, 1)
+    result = "Forged" if predicted.item() == 1 else "Authentic"
+```
+
+---
+
+## 🧠 Approach
 
 The core insight is that forged regions in JPEG images exhibit different compression characteristics than authentic regions. By re-saving the image at a known quality and computing the pixel-wise difference (ELA), tampered areas light up — but this signal is often too subtle for human eyes. Our dual-stream network is designed to combine both visual and forensic cues for robust forgery detection.
 
@@ -67,7 +126,7 @@ flowchart LR
 
 ---
 
-## Model Architecture
+## 🏗️ Model Architecture
 
 The `DualStreamResNet` consists of **~2.55 million trainable parameters** and processes two parallel 224×224 input images.
 
@@ -175,7 +234,7 @@ After both streams produce their 256-dimensional feature vectors, they are conca
 
 ---
 
-## ELA (Error Level Analysis)
+## 🔍 ELA (Error Level Analysis)
 
 ELA is a forensic technique that reveals compression inconsistencies in JPEG images. The process is performed **in-memory (RAM)** to save disk space:
 
@@ -209,13 +268,13 @@ def convert_to_ela_ram(img, quality=90):
     return ela
 ```
 
-- **Quality 90** is used for re-saving — a high-enough quality that authentic areas remain virtually unchanged
-- **20× amplification** magnifies subtle differences, making tampered regions visually (and computationally) distinguishable
-- The entire process runs via `BytesIO` (in-RAM), avoiding disk I/O overhead
+- **Quality 90** is used for re-saving — a high-enough quality that authentic areas remain virtually unchanged.
+- **20× amplification** magnifies subtle differences, making tampered regions visually (and computationally) distinguishable.
+- The entire process runs via `BytesIO` (in-RAM), avoiding disk I/O overhead.
 
 ---
 
-## Dataset & Preprocessing Pipeline
+## 🗂️ Dataset & Preprocessing Pipeline
 
 The `DualStreamDataset` is a custom PyTorch dataset that dynamically generates ELA images alongside the original RGB images.
 
@@ -252,15 +311,15 @@ graph TB
 ```
 
 **Key details:**
-- **80/20 split** — Dataset is split into training and validation subsets using `torch.utils.data.random_split()`
+- **80/20 split** — Dataset is split into training and validation subsets using `torch.utils.data.random_split()`.
 - **Batch size**: 32
-- **Workers**: 4 (multi-process data loading)
-- **Pin memory**: Enabled for faster GPU transfer
-- **Class Mapping**: Alphabetical (Authentic = 0, Forged = 1)
+- **Workers**: 4 (multi-process data loading).
+- **Pin memory**: Enabled for faster GPU transfer.
+- **Class Mapping**: Alphabetical (Authentic = 0, Forged = 1).
 
 ---
 
-## Training Pipeline
+## 📈 Training Pipeline
 
 ### Training Workflow
 
@@ -313,9 +372,9 @@ graph LR
 ```
 
 **Checkpoint Strategy:**
-- **`latest_checkpoint.pth`** — Saved every epoch for auto-recovery
-- **`best_model.pth`** — Saved only when validation accuracy improves
-- **Google Drive mount** — Ensures persistence across Colab sessions
+- **`latest_checkpoint.pth`** — Saved every epoch for auto-recovery.
+- **`best_model.pth`** — Saved only when validation accuracy improves.
+- **Google Drive mount** — Ensures persistence across Colab sessions.
 
 ### Hyperparameters
 
@@ -325,16 +384,16 @@ graph LR
 | Learning Rate | 1e-4 | Initial learning rate |
 | Weight Decay | 1e-3 | L2 regularization |
 | LR Scheduler | ReduceLROnPlateau | Reduces LR by factor 0.5 after 3 epochs of no improvement |
-| Loss Function | CrossEntropyLoss | Standard for multi-class (2-class) classification |
+| Loss Function | CrossEntropyLoss | Standard for multi-class classification |
 | Mixed Precision | ✅ GradScaler + autocast | Faster training, lower memory |
 | Dropout | 0.6 | Aggressive regularization in classifier head |
-| Batch Size | 32 | — |
-| Image Size | 224 × 224 | Standard for ResNet-style architectures |
-| Epochs | 26 | Trained for 26 epochs |
+| Batch Size | 32 | Perfect size for standard GPU memory (T4) |
+| Image Size | 224 × 224 | Standard for ResNet architectures |
+| Epochs | 26 | Sufficient convergence time |
 
 ---
 
-## Evaluation & Results
+## 📊 Evaluation & Results
 
 ### Training Curves
 
@@ -343,9 +402,9 @@ graph LR
 </p>
 
 The training curves show:
-- **Training accuracy** steadily climbs to ~96% by epoch 26
-- **Validation accuracy** is more volatile (typical of forgery detection tasks) but stabilizes in the ~89–95% range
-- **Training loss** converges smoothly, while **validation loss** shows spikes (indicating the model encounters challenging batches)
+- **Training accuracy** steadily climbs to ~96% by epoch 26.
+- **Validation accuracy** is more volatile (typical of forgery detection tasks) but stabilizes in the ~89–95% range.
+- **Training loss** converges smoothly, while **validation loss** shows spikes (indicating the model encounters challenging batches).
 
 ### ROC Curve & Confusion Matrix
 
@@ -353,7 +412,7 @@ The training curves show:
   <img src="Results_Images/output.png" alt="ROC Curve and Confusion Matrix" width="800"/>
 </p>
 
-- **AUC = 0.9853** — Excellent discrimination between authentic and forged images
+- **AUC = 0.9853** — Excellent discrimination between authentic and forged images.
 - **Confusion Matrix** reveals:
   - **1,196 True Negatives** (Authentic correctly identified)
   - **1,042 True Positives** (Forged correctly caught)
@@ -371,9 +430,9 @@ The training curves show:
 | **Weighted Avg** | 0.91 | 0.89 | 0.89 | 2,523 |
 
 **Key Observations:**
-- **Near-perfect recall for Forged images (1.00)** — The model almost never misses a forgery
-- **High precision for Authentic images (1.00)** — When the model says authentic, it's virtually always correct
-- The trade-off is that some authentic images are flagged as forged (284 false positives), which can be tuned via threshold adjustment
+- **Near-perfect recall for Forged images (1.00)** — The model almost never misses a forgery.
+- **High precision for Authentic images (1.00)** — When the model says authentic, it's virtually always correct.
+- The trade-off is that some authentic images are flagged as forged (284 false positives), which can be tuned via threshold adjustment.
 
 ### Model Summary
 
@@ -388,9 +447,9 @@ The training curves show:
 
 ---
 
-## Project Structure
+## 📁 Project Structure
 
-```
+```text
 google colab/
 ├── Dual_Stream_Model.ipynb      # Complete training & evaluation notebook
 ├── dual_stream_best_94.77%.pth  # Best saved model weights
@@ -404,87 +463,14 @@ google colab/
 
 ---
 
-## Dependencies
+## 🔮 Future Work
 
-| Package | Purpose |
-|:---|:---|
-| `torch` | Core deep learning framework |
-| `torchvision` | Image transforms, dataset utilities |
-| `torch.nn` | Neural network modules |
-| `torch.optim` | Optimizers (AdamW) |
-| `torch.cuda.amp` | Mixed-precision training (autocast, GradScaler) |
-| `PIL` (Pillow) | Image loading, ELA generation (Image, ImageChops, ImageEnhance) |
-| `matplotlib` | Training curve visualization |
-| `seaborn` | Confusion matrix heatmap |
-| `sklearn.metrics` | ROC/AUC, classification report |
-| `tqdm` | Progress bars |
-| `torchinfo` | Model architecture summary |
-| `google.colab` | Google Drive mounting |
-
----
-
-## Usage
-
-### 1. Environment Setup
-
-The notebook is designed to run on **Google Colab with GPU (T4)** acceleration.
-
-```python
-# Mount Google Drive (for dataset & checkpoint persistence)
-from google.colab import drive
-drive.mount('/content/drive')
-```
-
-### 2. Dataset Organization
-
-Organize your dataset as follows:
-```
-dataset/
-├── Authentic/
-│   ├── img001.jpg
-│   ├── img002.jpg
-│   └── ...
-└── Forged/
-    ├── img001.jpg
-    ├── img002.jpg
-    └── ...
-```
-
-### 3. Training
-
-Open `Dual_Stream_Model.ipynb` in Google Colab and run all cells sequentially. The auto-recovery system will automatically resume from the last checkpoint if training is interrupted.
-
-### 4. Inference
-
-```python
-# Load the best model
-model = DualStreamResNet(num_classes=2)
-checkpoint = torch.load('dual_stream_best_94.77%.pth', map_location=DEVICE)
-model.load_state_dict(checkpoint)
-model.eval()
-
-# Prepare input
-rgb_tensor = val_transforms(image).unsqueeze(0).to(DEVICE)
-ela_image = convert_to_ela_ram(image, quality=90)
-ela_tensor = val_transforms(ela_image).unsqueeze(0).to(DEVICE)
-
-# Predict
-with torch.no_grad():
-    output = model(rgb_tensor, ela_tensor)
-    _, predicted = torch.max(output, 1)
-    result = "Forged" if predicted.item() == 1 else "Authentic"
-```
-
----
-
-## Future Work
-
-- **📦 Model Export** — Convert the best `.pth` model to ONNX format for production deployment
-- **📊 Extended Evaluation** — Precision-Recall curves and per-class failure mode analysis
-- **⚙️ Hyperparameter Tuning** — Fine-tune learning rate, dropout rate, and augmentation strategies to reduce validation variance
-- **🖥️ Inference UI** — Build a simple web interface for single-image forgery prediction
-- **🔬 Attention Mechanisms** — Integrate channel/spatial attention to improve feature fusion
-- **📚 Cross-Dataset Validation** — Test generalization on CASIA, Columbia, and other forgery benchmarks
+- **📦 Model Export** — Convert the best `.pth` model to ONNX format for production deployment.
+- **📊 Extended Evaluation** — Precision-Recall curves and per-class failure mode analysis.
+- **⚙️ Hyperparameter Tuning** — Fine-tune learning rate, dropout rate, and augmentation strategies to reduce validation variance.
+- **🖥️ Inference UI** — Build a simple web interface for single-image forgery prediction.
+- **🔬 Attention Mechanisms** — Integrate channel/spatial attention to improve feature fusion.
+- **📚 Cross-Dataset Validation** — Test generalization on CASIA, Columbia, and other forgery benchmarks.
 
 ---
 
