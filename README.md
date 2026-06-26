@@ -112,16 +112,28 @@ The core insight is that forged regions in JPEG images exhibit different compres
 
 ```mermaid
 flowchart LR
-    A["📷 Input Image"] --> B["RGB Representation"]
-    A --> C["ELA Representation"]
-    B --> D["RGB Feature Stream"]
-    C --> E["ELA Feature Stream"]
-    D --> F["🔗 Feature Fusion\n(Concatenation)"]
-    E --> F
-    F --> G["Classifier Head"]
-    G --> H{"🏷️ Prediction"}
-    H -->|Class 0| I["✅ Authentic"]
-    H -->|Class 1| J["❌ Forged"]
+
+A["Input Image"]
+B["RGB Representation"]
+C["ELA Representation"]
+D["RGB Feature Stream"]
+E["ELA Feature Stream"]
+F["Feature Fusion (Concatenation)"]
+G["Classifier Head"]
+H{"Prediction"}
+I["Authentic"]
+J["Forged"]
+
+A --> B
+A --> C
+B --> D
+C --> E
+D --> F
+E --> F
+F --> G
+G --> H
+H -->|Class 0| I
+H -->|Class 1| J
 ```
 
 ---
@@ -134,50 +146,54 @@ The `DualStreamResNet` consists of **~2.55 million trainable parameters** and pr
 
 ```mermaid
 graph TB
-    subgraph InputLayer [Input Layer]
-        RGB["RGB Image<br/>Shape: 1, 3, 224, 224"]
-        ELA["ELA Image<br/>Shape: 1, 3, 224, 224"]
-    end
 
-    subgraph RGBStream [RGB Stream - 1.2M Params]
-        R1["Conv2d 3 to 32, 3x3 + BN + ReLU"]
-        R2["ResidualBlock 32 to 64"]
-        R3["MaxPool2d 2x2"]
-        R4["ResidualBlock 64 to 128"]
-        R5["MaxPool2d 2x2"]
-        R6["ResidualBlock 128 to 256"]
-        R7["MaxPool2d 2x2"]
-        R8["AdaptiveAvgPool2d 1x1"]
-        R9["Flatten to 256"]
-        R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9
-    end
+subgraph InputLayer["Input Layer"]
+RGB["RGB Image\nShape: 1×3×224×224"]
+ELA["ELA Image\nShape: 1×3×224×224"]
+end
 
-    subgraph ELAStream [ELA Stream - 1.2M Params]
-        E1["Conv2d 3 to 32, 3x3 + BN + ReLU"]
-        E2["ResidualBlock 32 to 64"]
-        E3["MaxPool2d 2x2"]
-        E4["ResidualBlock 64 to 128"]
-        E5["MaxPool2d 2x2"]
-        E6["ResidualBlock 128 to 256"]
-        E7["MaxPool2d 2x2"]
-        E8["AdaptiveAvgPool2d 1x1"]
-        E9["Flatten to 256"]
-        E1 --> E2 --> E3 --> E4 --> E5 --> E6 --> E7 --> E8 --> E9
-    end
+subgraph RGBStream["RGB Stream (1.2M Params)"]
+R1["Conv2d\n3→32\n3×3 + BN + ReLU"]
+R2["ResidualBlock\n32→64"]
+R3["MaxPool\n2×2"]
+R4["ResidualBlock\n64→128"]
+R5["MaxPool\n2×2"]
+R6["ResidualBlock\n128→256"]
+R7["MaxPool\n2×2"]
+R8["AdaptiveAvgPool\n1×1"]
+R9["Flatten\n256"]
 
-    subgraph ClassifierHead [Classifier Head - 132K Params]
-        C1["Concatenate to 512"]
-        C2["Linear 512 to 256 + BN + ReLU"]
-        C3["Dropout p=0.6"]
-        C4["Linear 256 to 2"]
-        C5["Output: Authentic / Forged"]
-        C1 --> C2 --> C3 --> C4 --> C5
-    end
+R1 --> R2 --> R3 --> R4 --> R5 --> R6 --> R7 --> R8 --> R9
+end
 
-    RGB --> R1
-    ELA --> E1
-    R9 --> C1
-    E9 --> C1
+subgraph ELAStream["ELA Stream (1.2M Params)"]
+E1["Conv2d\n3→32\n3×3 + BN + ReLU"]
+E2["ResidualBlock\n32→64"]
+E3["MaxPool\n2×2"]
+E4["ResidualBlock\n64→128"]
+E5["MaxPool\n2×2"]
+E6["ResidualBlock\n128→256"]
+E7["MaxPool\n2×2"]
+E8["AdaptiveAvgPool\n1×1"]
+E9["Flatten\n256"]
+
+E1 --> E2 --> E3 --> E4 --> E5 --> E6 --> E7 --> E8 --> E9
+end
+
+subgraph Classifier["Classifier Head (132K Params)"]
+C1["Concat\n512"]
+C2["Linear\n512→256\nBN + ReLU"]
+C3["Dropout\np=0.6"]
+C4["Linear\n256→2"]
+C5["Authentic / Forged"]
+
+C1 --> C2 --> C3 --> C4 --> C5
+end
+
+RGB --> R1
+ELA --> E1
+R9 --> C1
+E9 --> C1
 ```
 
 ### Residual Block Design
@@ -186,17 +202,36 @@ Each stream uses custom **Residual Blocks** with skip connections, enabling stab
 
 ```mermaid
 graph TB
-    subgraph ResidualBlock [Residual Block]
-        Input["Input C_in"] --> Conv1["Conv2d C_in to C_out, 3x3, pad=1<br/>no bias"]
-        Conv1 --> BN1["BatchNorm2d C_out"]
-        BN1 --> ReLU1["ReLU"]
-        ReLU1 --> Conv2["Conv2d C_out to C_out, 3x3, pad=1<br/>no bias"]
-        Conv2 --> BN2["BatchNorm2d C_out"]
-        BN2 --> Add["Element-wise Add"]
-        Input --> Skip["Skip Connection<br/>Conv2d 1x1 + BN<br/>if C_in != C_out"]
-        Skip --> Add
-        Add --> ReLU2["ReLU - Output C_out"]
-    end
+
+subgraph ResidualBlock["Residual Block"]
+
+Input["Input\nC_in"]
+
+Conv1["Conv2d\nC_in → C_out\n3×3\npad=1\nno bias"]
+BN1["BatchNorm2d\nC_out"]
+ReLU1["ReLU"]
+
+Conv2["Conv2d\nC_out → C_out\n3×3\npad=1\nno bias"]
+BN2["BatchNorm2d\nC_out"]
+
+Skip["Skip Connection\nConv2d 1×1 + BN\n(if C_in ≠ C_out)"]
+
+Add["Element-wise Add"]
+ReLU2["ReLU\nOutput C_out"]
+
+Input --> Conv1
+Conv1 --> BN1
+BN1 --> ReLU1
+ReLU1 --> Conv2
+Conv2 --> BN2
+BN2 --> Add
+
+Input --> Skip
+Skip --> Add
+
+Add --> ReLU2
+
+end
 ```
 
 **Key Design Choices:**
